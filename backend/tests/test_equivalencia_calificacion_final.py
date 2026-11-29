@@ -1,10 +1,3 @@
-"""Compara la formula del modulo esquema_evaluacion con la que tenia
-routers/calificaciones.py (copiada aqui tal cual como referencia).
-
-Resultado esperado: identicas, salvo en empates exactos de redondeo
-(p. ej. 80.125), donde la anterior usaba round() de flotantes y la nueva usa
-"mitad hacia arriba".
-"""
 
 import random
 import unittest

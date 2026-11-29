@@ -727,7 +727,7 @@ def _guardar_calificaciones_batch(
     except EsquemaEvaluacionError as error:
         raise _error_esquema(error)
 
-    # Se valida todo antes de modificar algo: o se guarda todo o nada.
+    
     for item in captura.calificaciones:
         if item.id_carga not in cargas_validas:
             raise HTTPException(

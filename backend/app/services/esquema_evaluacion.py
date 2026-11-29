@@ -26,14 +26,12 @@ from typing import Mapping, Optional, Sequence
 
 MODALIDADES = ("CUATRIMESTRAL", "SABATINA")
 
-# Modalidad que se asume si el grupo no tiene carrera asignada (comportamiento
-# historico del sistema).
+
 MODALIDAD_POR_DEFECTO = "CUATRIMESTRAL"
 
-# Calificacion minima para acreditar. Unico lugar donde se define.
+
 CALIFICACION_APROBATORIA = Decimal("70")
 
-# Cuantos de los primeros parciales de cada modalidad admiten desglose.
 PARCIALES_CON_DESGLOSE = {"CUATRIMESTRAL": 2, "SABATINA": 0}
 
 SUMA_PESOS = Decimal("100")
@@ -54,12 +52,7 @@ def calcular_calificacion_final(
     calificaciones: Mapping[int, Optional[object]],
     pesos: Mapping[int, object]
 ) -> Optional[Decimal]:
-    """Promedio ponderado de los parciales capturados, con 2 decimales.
-
-    Los parciales sin calificacion (None) no cuentan. Si ninguno esta
-    capturado devuelve None. Si los pesos capturados suman 0 usa el promedio
-    simple. El redondeo es "mitad hacia arriba".
-    """
+    
     capturadas = {
         id_parcial: _decimal(valor)
         for id_parcial, valor in calificaciones.items()
@@ -101,7 +94,7 @@ def es_aprobatoria(calificacion) -> bool:
 @dataclass(frozen=True)
 class EsquemaEvaluacion:
     modalidad: str
-    parciales: tuple  # filas de `parciales` de la modalidad, ordenadas por id
+    parciales: tuple  
 
     @property
     def ids_parciales(self) -> tuple:
@@ -170,7 +163,7 @@ def construir_esquema(
     return EsquemaEvaluacion(modalidad=modalidad, parciales=ordenados)
 
 
-# ------------------------------------------------------ consultas (con BD)
+# ------------------------------------------------------ consultas
 
 def obtener_catalogo(db) -> dict:
     """{modalidad: EsquemaEvaluacion} de las modalidades con parciales."""
