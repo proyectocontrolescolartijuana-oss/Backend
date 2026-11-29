@@ -44,6 +44,7 @@ from app.routers import (
     plan_estudio,
     reportes,
     kardex,
+    desglose,
 )
 
 
@@ -116,3 +117,4 @@ app.include_router(documentos_egresados.router)
 app.include_router(plan_estudio.router)
 app.include_router(reportes.router)
 app.include_router(kardex.router)
+app.include_router(desglose.router)
