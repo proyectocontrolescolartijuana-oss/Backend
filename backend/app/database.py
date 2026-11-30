@@ -7,17 +7,18 @@ load_dotenv()
 
 MYSQL_USER = os.getenv("MYSQL_USER")
 MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD")
-HOST = os.getenv("HOST")
-PORT = os.getenv("PORT")
+DB_HOST = os.getenv("DB_HOST") or os.getenv("HOST")
+DB_PORT = os.getenv("DB_PORT", "3306")
 MYSQL_DATABASE = os.getenv("MYSQL_DATABASE")
 
 DATABASE_URL = (
     f"mysql+pymysql://{MYSQL_USER}:{MYSQL_PASSWORD}"
-    f"@{HOST}:{PORT}/{MYSQL_DATABASE}"
+    f"@{DB_HOST}:{DB_PORT}/{MYSQL_DATABASE}"
     f"?charset=utf8mb4"
 )
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+
 
 SessionLocal = sessionmaker(
     autocommit=False,
