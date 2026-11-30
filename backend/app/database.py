@@ -8,7 +8,7 @@ load_dotenv()
 MYSQL_USER = os.getenv("MYSQL_USER")
 MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD")
 DB_HOST = os.getenv("DB_HOST") or os.getenv("HOST")
-DB_PORT = os.getenv("DB_PORT", "3306")
+DB_PORT = os.getenv("DB_PORT") or "3306"
 MYSQL_DATABASE = os.getenv("MYSQL_DATABASE")
 
 DATABASE_URL = (
