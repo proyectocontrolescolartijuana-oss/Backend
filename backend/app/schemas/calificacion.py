@@ -60,6 +60,45 @@ class CapturaAlumnoResponse(BaseModel):
     )
 
 
+class VentanaCapturaResponse(BaseModel):
+    id_parcial: int
+    parcial: str = ""
+    estado: str
+    fecha_apertura: Optional[datetime] = None
+    fecha_cierre: Optional[datetime] = None
+    mensaje: str = ""
+
+
+class BitacoraCalificacionResponse(BaseModel):
+    id_bitacora: int
+    fecha_modificacion: Optional[datetime] = None
+    alumno: str = ""
+    matricula: str = ""
+    materia: str = ""
+    parcial: str = ""
+    calificacion_anterior: Optional[float] = None
+    calificacion_nueva: Optional[float] = None
+    modificado_por: str = ""
+    fuera_de_plazo: bool = False
+
+
+class VentanaCapturaGuardar(BaseModel):
+    id_parcial: int
+    fecha_apertura: datetime
+    fecha_cierre: datetime
+
+
+class VentanasCapturaGuardarBatch(BaseModel):
+    id_periodo: int
+    ventanas: list[VentanaCapturaGuardar]
+
+
+class PeriodoVentanasResponse(BaseModel):
+    id_periodo: int
+    periodo: str = ""
+    ventanas: list["VentanaCapturaResponse"] = Field(default_factory=list)
+
+
 class CapturaCalificacionesResponse(BaseModel):
     grupo_materia: GrupoMateriaDetalleResponse
     modalidad: Optional[str] = None
@@ -68,6 +107,8 @@ class CapturaCalificacionesResponse(BaseModel):
     parciales_desglosables: list[int] = Field(default_factory=list)
     parciales_con_desglose: list[int] = Field(default_factory=list)
     alumnos: list[CapturaAlumnoResponse]
+    ventanas: list[VentanaCapturaResponse] = Field(default_factory=list)
+    puede_capturar_fuera_de_plazo: bool = False
 
 
 class MonitoreoCalificacionItemResponse(BaseModel):

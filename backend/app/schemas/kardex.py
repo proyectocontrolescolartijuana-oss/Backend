@@ -1,7 +1,23 @@
 from pydantic import BaseModel, Field, field_validator
+from datetime import date
 from typing import List, Optional
 
 from app.utils.logo_url import construir_url_logo
+
+
+class KardexExtraordinario(BaseModel):
+    intento: Optional[int] = None
+    fecha_examen: Optional[date] = None
+    calificacion: Optional[float] = None
+    estatus: str = ""
+    observaciones: str = ""
+
+
+class KardexExtraordinarioDetalle(KardexExtraordinario):
+    id_materia: Optional[int] = None
+    clave: str = ""
+    asignatura: str = ""
+    calificacion_ordinaria: Optional[float] = None
 
 
 class KardexMateria(BaseModel):
@@ -11,6 +27,7 @@ class KardexMateria(BaseModel):
     creditos: float = 0
     calificacion_final: Optional[float] = None
     tipo_acreditacion: str = "OR"
+    extraordinario: Optional[KardexExtraordinario] = None
 
 
 class KardexCuatrimestre(BaseModel):
@@ -32,6 +49,7 @@ class KardexResponse(BaseModel):
     plan_estudios: str = ""
     total_creditos_plan: Optional[float] = None
     total_asignaturas_plan: Optional[int] = None
+    extraordinarios: List[KardexExtraordinarioDetalle] = Field(default_factory=list)
     historial: List[KardexCuatrimestre] = Field(default_factory=list)
     
     @field_validator("logo")

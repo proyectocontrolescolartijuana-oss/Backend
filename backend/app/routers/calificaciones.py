@@ -30,13 +30,26 @@ from app.models.periodo import Periodo
 from app.models.plan_materia import PlanMateria
 from app.models.usuario import Usuario
 from app.schemas.calificacion import (
+    BitacoraCalificacionResponse,
     BoletaFinalResponse,
+    PeriodoVentanasResponse,
+    VentanasCapturaGuardarBatch,
     CalificacionCreate,
     CalificacionUpdate,
     CapturaCalificacionesBatch,
     CapturaCalificacionesResponse,
     CuadroHonorResponse,
     MonitoreoPeriodoResponse
+)
+from app.services.ventana_captura_service import (
+    cargar_calificaciones_actuales,
+    guardar_ventanas,
+    listar_bitacora,
+    hay_cambio,
+    obtener_ventanas,
+    registrar_bitacora,
+    tiene_rol_sin_restriccion,
+    validar_captura
 )
 from app.schemas.detalles import (
     CalificacionDetalleResponse,
@@ -415,7 +428,7 @@ def _get_grupos_docente_activos(db: Session, docente_id: int):
     ]
 
 
-def _build_captura_response(db: Session, grupo_materia_id: int):
+def _build_captura_response(db: Session, grupo_materia_id: int, usuario=None):
     grupo_materia = get_grupo_materia_detalle(db, grupo_materia_id)
 
     try:
@@ -508,8 +521,22 @@ def _build_captura_response(db: Session, grupo_materia_id: int):
                 ]
             }
             for carga in cargas
-        ]
+        ],
+        "ventanas": obtener_ventanas(db, _id_periodo_grupo(db, grupo_materia_id)),
+        "puede_capturar_fuera_de_plazo": (
+            tiene_rol_sin_restriccion(usuario) if usuario else False
+        )
     }
+
+
+def _id_periodo_grupo(db: Session, grupo_materia_id: int):
+    grupo_materia = (
+        db.query(GrupoMateria)
+        .filter(GrupoMateria.id_grupo_materia == grupo_materia_id)
+        .first()
+    )
+
+    return grupo_materia.id_periodo if grupo_materia else None
 
 
 def _build_monitoreo_periodo_actual(db: Session):
@@ -711,6 +738,7 @@ def _guardar_calificaciones_batch(
     usuario: Usuario,
     respetar_desglose: bool = False
 ):
+    id_periodo = _id_periodo_grupo(db, captura.grupo_materia_id)
     cargas_validas = {
         id_carga
         for (id_carga,) in (
@@ -727,7 +755,20 @@ def _guardar_calificaciones_batch(
     except EsquemaEvaluacionError as error:
         raise _error_esquema(error)
 
-    
+    # Valores guardados antes del cambio: sirven para saber que cambio de
+    # verdad y para dejarlo en la bitacora.
+    anteriores = cargar_calificaciones_actuales(db, cargas_validas)
+
+    # Si el plazo ya cerro, el docente no pasa de aqui. Control Escolar y
+    # Admin si pasan, y sus cambios quedan marcados como fuera de plazo.
+    parciales_fuera_de_plazo = validar_captura(
+        db,
+        id_periodo,
+        captura.calificaciones,
+        usuario,
+        anteriores
+    )
+
     for item in captura.calificaciones:
         if item.id_carga not in cargas_validas:
             raise HTTPException(
@@ -775,6 +816,17 @@ def _guardar_calificaciones_batch(
             )
             .first()
         )
+
+        anterior = anteriores.get((item.id_carga, item.id_parcial))
+
+        if hay_cambio(item, anteriores):
+            registrar_bitacora(
+                db,
+                item,
+                anterior,
+                usuario,
+                item.id_parcial in parciales_fuera_de_plazo
+            )
 
         if calificacion:
             calificacion.calificacion = item.calificacion
@@ -1032,6 +1084,92 @@ def guardar_captura_monitoreo(
     return _build_monitoreo_periodo_actual(db)
 
 
+def _periodo_activo(db: Session):
+    # Mismo criterio que el monitoreo, para que ambos apunten al mismo periodo.
+    periodo = (
+        db.query(Periodo)
+        .filter(Periodo.estado == "ACTIVO")
+        .order_by(Periodo.fecha_inicio.desc(), Periodo.id_periodo.desc())
+        .first()
+    )
+
+    if not periodo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No hay un periodo activo"
+        )
+
+    return periodo
+
+
+@router.get(
+    "/plazos-captura",
+    response_model=PeriodoVentanasResponse
+)
+def obtener_plazos_captura(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+    """Plazos de captura del periodo activo. Solo Control Escolar y Admin."""
+    _validar_control_escolar_o_admin(usuario)
+    periodo = _periodo_activo(db)
+
+    return {
+        "id_periodo": periodo.id_periodo,
+        "periodo": periodo.nombre or "",
+        "ventanas": obtener_ventanas(db, periodo.id_periodo)
+    }
+
+
+@router.put(
+    "/plazos-captura",
+    response_model=PeriodoVentanasResponse
+)
+def guardar_plazos_captura(
+    datos: VentanasCapturaGuardarBatch,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+    """Guarda las fechas. Solo Control Escolar y Admin."""
+    _validar_control_escolar_o_admin(usuario)
+
+    periodo = (
+        db.query(Periodo)
+        .filter(Periodo.id_periodo == datos.id_periodo)
+        .first()
+    )
+
+    if not periodo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Periodo no encontrado"
+        )
+
+    guardar_ventanas(db, periodo.id_periodo, datos.ventanas)
+
+    return {
+        "id_periodo": periodo.id_periodo,
+        "periodo": periodo.nombre or "",
+        "ventanas": obtener_ventanas(db, periodo.id_periodo)
+    }
+
+
+@router.get(
+    "/bitacora",
+    response_model=list[BitacoraCalificacionResponse]
+)
+def obtener_bitacora_calificaciones(
+    limite: int = 50,
+    solo_fuera_de_plazo: bool = False,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+    """Historial de cambios. Solo Control Escolar y Admin."""
+    _validar_control_escolar_o_admin(usuario)
+
+    return listar_bitacora(db, limite, solo_fuera_de_plazo)
+
+
 @router.get(
     "/cuadro-honor",
     response_model=CuadroHonorResponse
@@ -1155,7 +1293,7 @@ def obtener_captura_grupo(
     docente = _get_docente_actual(db, usuario)
     _validar_grupo_docente(db, grupo_materia_id, docente.id_docente)
 
-    return _build_captura_response(db, grupo_materia_id)
+    return _build_captura_response(db, grupo_materia_id, usuario)
 
 
 @router.post(
@@ -1180,7 +1318,7 @@ def guardar_captura_calificaciones(
         respetar_desglose=True
     )
 
-    return _build_captura_response(db, captura.grupo_materia_id)
+    return _build_captura_response(db, captura.grupo_materia_id, usuario)
 
 
 @router.get(

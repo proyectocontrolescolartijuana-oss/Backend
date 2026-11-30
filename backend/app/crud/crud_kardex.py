@@ -7,11 +7,14 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models.alumno import Alumno
 from app.models.carga_academica import CargaAcademica
+from app.models.extraordinario import Extraordinario
 from app.models.grupo import Grupo
 from app.models.grupo_materia import GrupoMateria
 from app.models.historial_academico import HistorialAcademico
 from app.models.plan_materia import PlanMateria
 from app.models.usuario import Usuario
+
+CALIFICACION_APROBATORIA = 70
 
 
 def _split_nombre(apellido_paterno: str | None, apellido_materno: str | None):
@@ -31,6 +34,20 @@ def _nombre_completo(usuario):
         )
         if part
     )
+
+
+def _extraordinario_dict(extra):
+    return {
+        "intento": extra.intento,
+        "fecha_examen": extra.fecha_examen,
+        "calificacion": (
+            float(extra.calificacion)
+            if extra.calificacion is not None
+            else None
+        ),
+        "estatus": extra.estatus or "",
+        "observaciones": extra.observaciones or "",
+    }
 
 
 def buscar_alumnos_kardex(db: Session, query: str, limit: int = 8):
@@ -151,6 +168,11 @@ def get_kardex_by_matricula(
         if h.calificacion_final is None:
             continue
 
+        # Los extraordinarios se muestran como renglon propio debajo
+        # de la materia (ver "extraordinarios" mas abajo).
+        if h.tipo_evaluacion == "EXTRAORDINARIO":
+            continue
+
         historial_lookup[
             (h.id_materia, h.id_periodo)
         ] = {
@@ -203,6 +225,10 @@ def get_kardex_by_matricula(
 
         materias_con_carga.add((gm.id_materia, gm.id_periodo))
         materias_en_historial.add(gm.id_materia)
+
+        if carga.oportunidad == "EXTRAORDINARIO":
+            continue
+
         cuatrimestre_num = cuatrimestre_por_materia.get(gm.id_materia, 0)
 
         if not cuatrimestre_num and gm.grupo.cuatrimestre:
@@ -263,6 +289,9 @@ def get_kardex_by_matricula(
             continue
 
         materias_en_historial.add(historial.id_materia)
+
+        if historial.tipo_evaluacion == "EXTRAORDINARIO":
+            continue
 
         cuatrimestre_num = (
             materia_plan.cuatrimestre.numero
@@ -353,6 +382,122 @@ def get_kardex_by_matricula(
             }
         )
 
+    # Extraordinarios del alumno. El sistema los registra en dos lugares:
+    # la tabla "extraordinarios" y el historial academico (cierre de periodo
+    # con tipo_evaluacion EXTRAORDINARIO). Se juntan ambos sin duplicar.
+    extraordinarios_rows = (
+        db.query(Extraordinario)
+        .options(joinedload(Extraordinario.materia))
+        .filter(Extraordinario.id_alumno == alumno.id_alumno)
+        .all()
+    )
+    historial_extra_rows = (
+        db.query(HistorialAcademico)
+        .options(joinedload(HistorialAcademico.materia))
+        .filter(
+            HistorialAcademico.id_alumno == alumno.id_alumno,
+            HistorialAcademico.tipo_evaluacion == "EXTRAORDINARIO",
+        )
+        .all()
+    )
+
+    extras = []
+    vistos = set()
+    for extra in extraordinarios_rows:
+        vistos.add((extra.id_materia, extra.intento))
+        extras.append((extra.id_materia, extra.materia, _extraordinario_dict(extra)))
+
+    for row in historial_extra_rows:
+        intento = row.oportunidad or 2
+        if (row.id_materia, intento) in vistos:
+            continue
+        vistos.add((row.id_materia, intento))
+        extras.append((
+            row.id_materia,
+            row.materia,
+            {
+                "intento": intento,
+                "fecha_examen": row.fecha_cierre,
+                "calificacion": (
+                    float(row.calificacion_final)
+                    if row.calificacion_final is not None
+                    else None
+                ),
+                "estatus": row.resultado or "",
+                "observaciones": "",
+            },
+        ))
+
+    # Filtro: un extraordinario solo tiene sentido si el alumno NO aprobo
+    # la materia en ordinario (o por equivalencia). Si la aprobo, el
+    # registro de extraordinario es inconsistente y no se muestra.
+    aprobadas_sin_extra = {
+        materia["id_materia"]
+        for materias in historial_map.values()
+        for materia in materias
+        if materia["calificacion_final"] is not None
+        and materia["calificacion_final"] >= CALIFICACION_APROBATORIA
+    }
+    aprobadas_sin_extra.update(
+        row.id_materia
+        for row in (
+            db.query(HistorialAcademico)
+            .filter(
+                HistorialAcademico.id_alumno == alumno.id_alumno,
+                HistorialAcademico.tipo_evaluacion != "EXTRAORDINARIO",
+                HistorialAcademico.calificacion_final >= CALIFICACION_APROBATORIA,
+            )
+            .all()
+        )
+    )
+    extras = [
+        extra for extra in extras
+        if extra[0] not in aprobadas_sin_extra
+    ]
+
+    extras.sort(key=lambda item: (item[0] or 0, item[2]["intento"] or 0))
+
+    ultimo_extra_por_materia = {}
+    for id_materia, _materia, datos_extra in extras:
+        ultimo_extra_por_materia[id_materia] = datos_extra
+
+    for materias in historial_map.values():
+        for materia in materias:
+            materia["extraordinario"] = ultimo_extra_por_materia.get(
+                materia["id_materia"]
+            )
+
+    calificacion_ordinaria_por_materia = {}
+    if ultimo_extra_por_materia:
+        ordinarios = (
+            db.query(HistorialAcademico)
+            .filter(
+                HistorialAcademico.id_alumno == alumno.id_alumno,
+                HistorialAcademico.id_materia.in_(list(ultimo_extra_por_materia)),
+                HistorialAcademico.tipo_evaluacion == "ORDINARIO",
+                HistorialAcademico.calificacion_final.isnot(None),
+            )
+            .order_by(HistorialAcademico.id_historial)
+            .all()
+        )
+        for ordinario in ordinarios:
+            calificacion_ordinaria_por_materia[ordinario.id_materia] = float(
+                ordinario.calificacion_final
+            )
+
+    extraordinarios = [
+        {
+            **datos_extra,
+            "id_materia": id_materia,
+            "clave": materia_extra.clave if materia_extra else "",
+            "asignatura": materia_extra.nombre if materia_extra else "",
+            "calificacion_ordinaria": calificacion_ordinaria_por_materia.get(
+                id_materia
+            ),
+        }
+        for id_materia, materia_extra, datos_extra in extras
+    ]
+
     materias_plan_unicas = {
         pm.id_materia: pm.materia
         for pm in plan_materias
@@ -381,6 +526,7 @@ def get_kardex_by_matricula(
         ),
         "total_creditos_plan": total_creditos_plan,
         "total_asignaturas_plan": total_asignaturas_plan,
+        "extraordinarios": extraordinarios,
         "historial": historial,
     }
 
