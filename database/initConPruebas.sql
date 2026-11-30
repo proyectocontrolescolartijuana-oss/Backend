@@ -43,6 +43,7 @@ CREATE TABLE carreras (
     rvoe VARCHAR(30) UNIQUE,
     nombre VARCHAR(150) NOT NULL,
     nivel ENUM('TSU','LICENCIATURA','MAESTRIA', 'INGENIERIA') NOT NULL,
+    modalidad ENUM('CUATRIMESTRAL','SABATINA') NOT NULL DEFAULT 'CUATRIMESTRAL',
     duracion_cuatrimestres INT NOT NULL,
     fecha_autorizacion DATE,
     estado BOOLEAN DEFAULT TRUE,
@@ -271,6 +272,7 @@ CREATE TABLE grupos (
     id_cuatrimestre INT,
     id_plan INT,
     turno ENUM('MATUTINO','VESPERTINO'),
+    estatus ENUM('ACTIVO','CERRADO') DEFAULT 'ACTIVO',
 
     CONSTRAINT fk_grupo_carrera
         FOREIGN KEY (id_carrera)
@@ -356,7 +358,14 @@ CREATE TABLE carga_academica (
 CREATE TABLE parciales (
     id_parcial INT PRIMARY KEY AUTO_INCREMENT,
     nombre VARCHAR(50),
-    porcentaje DECIMAL(5,2)
+    modalidad ENUM('CUATRIMESTRAL','SABATINA') NOT NULL DEFAULT 'CUATRIMESTRAL',
+    porcentaje DECIMAL(5,2),
+
+    CONSTRAINT uq_parcial_modalidad_nombre
+        UNIQUE (modalidad, nombre),
+
+    CONSTRAINT chk_parcial_porcentaje
+        CHECK (porcentaje > 0 AND porcentaje <= 100)
 ) ENGINE=InnoDB;
 
 CREATE TABLE calificaciones (
@@ -457,6 +466,10 @@ CREATE TABLE asistencias (
     id_parcial INT,
     fecha DATE,
     asistencia BOOLEAN,
+    retardo BOOLEAN NOT NULL DEFAULT FALSE,
+
+    CONSTRAINT chk_asistencia_retardo
+        CHECK (retardo = 0 OR asistencia = 1),
 
     CONSTRAINT fk_asistencia_carga
         FOREIGN KEY (id_carga)
@@ -465,6 +478,55 @@ CREATE TABLE asistencias (
     CONSTRAINT fk_asistencia_parcial
         FOREIGN KEY (id_parcial)
         REFERENCES parciales(id_parcial)
+) ENGINE=InnoDB;
+
+CREATE TABLE desglose_criterios (
+    id_criterio BIGINT PRIMARY KEY AUTO_INCREMENT,
+    id_grupo_materia BIGINT NOT NULL,
+    id_parcial INT NOT NULL,
+    clave ENUM('C1','C2','C3','C4','C5','EPA') NOT NULL,
+    nombre VARCHAR(100),
+    porcentaje DECIMAL(5,2) NOT NULL,
+    puntos_max DECIMAL(7,2) NOT NULL,
+
+    CONSTRAINT uq_desglose_criterio
+        UNIQUE (id_grupo_materia, id_parcial, clave),
+
+    CONSTRAINT chk_desglose_porcentaje
+        CHECK (porcentaje > 0 AND porcentaje <= 100),
+
+    CONSTRAINT chk_desglose_puntos_max
+        CHECK (puntos_max > 0),
+
+    CONSTRAINT fk_desglose_criterio_grupo
+        FOREIGN KEY (id_grupo_materia)
+        REFERENCES grupos_materias(id_grupo_materia),
+
+    CONSTRAINT fk_desglose_criterio_parcial
+        FOREIGN KEY (id_parcial)
+        REFERENCES parciales(id_parcial)
+) ENGINE=InnoDB;
+
+CREATE TABLE desglose_puntajes (
+    id_puntaje BIGINT PRIMARY KEY AUTO_INCREMENT,
+    id_criterio BIGINT NOT NULL,
+    id_carga BIGINT NOT NULL,
+    puntaje DECIMAL(7,2) NOT NULL,
+
+    CONSTRAINT uq_desglose_puntaje
+        UNIQUE (id_criterio, id_carga),
+
+    CONSTRAINT chk_desglose_puntaje
+        CHECK (puntaje >= 0),
+
+    CONSTRAINT fk_desglose_puntaje_criterio
+        FOREIGN KEY (id_criterio)
+        REFERENCES desglose_criterios(id_criterio)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_desglose_puntaje_carga
+        FOREIGN KEY (id_carga)
+        REFERENCES carga_academica(id_carga)
 ) ENGINE=InnoDB;
 
 CREATE TABLE tipos_documento (
@@ -508,6 +570,8 @@ CREATE TABLE servicio_social (
     fecha_inicio DATE,
     fecha_fin DATE,
     estado ENUM('EN_PROCESO','COMPLETADO'),
+    carta_unifront BOOLEAN NOT NULL DEFAULT FALSE,
+    carta_procedencia BOOLEAN NOT NULL DEFAULT FALSE,
 
     CONSTRAINT fk_servicio_alumno
         FOREIGN KEY (id_alumno)
@@ -528,6 +592,8 @@ CREATE TABLE practicas_profesionales (
     fecha_inicio DATE,
     fecha_fin DATE,
     estado ENUM('EN_PROCESO','COMPLETADO'),
+    oficio_campo BOOLEAN NOT NULL DEFAULT FALSE,
+    horas_campo INT,
 
     CONSTRAINT fk_practica_alumno
         FOREIGN KEY (id_alumno)
@@ -571,6 +637,22 @@ CREATE TABLE documentos_titulacion (
         FOREIGN KEY (id_titulacion)
         REFERENCES titulacion(id_titulacion)
         ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE documentos_egresado (
+    id_documento BIGINT PRIMARY KEY AUTO_INCREMENT,
+    id_alumno BIGINT NOT NULL,
+    tipo VARCHAR(50) NOT NULL,
+    nombre_archivo VARCHAR(255) NOT NULL,
+    ruta_archivo VARCHAR(500) NOT NULL,
+    fecha_subida DATETIME DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_documento_egresado_alumno
+        FOREIGN KEY (id_alumno)
+        REFERENCES alumnos(id_alumno),
+
+    CONSTRAINT uq_documento_egresado_tipo
+        UNIQUE (id_alumno, tipo)
 ) ENGINE=InnoDB;
 
 -- =========================================================
@@ -838,10 +920,11 @@ INSERT INTO materias_prerrequisito (
 -- =========================================================
 
 -- Inserta los parciales de evaluacion y su porcentaje dentro del periodo.
-INSERT INTO parciales (nombre, porcentaje) VALUES
-('Primer Parcial', 25),
-('Segundo Parcial', 25),
-('Tercer Parcial', 50);
+INSERT INTO parciales (nombre, modalidad, porcentaje) VALUES
+('Primer Parcial', 'CUATRIMESTRAL', 25),
+('Segundo Parcial', 'CUATRIMESTRAL', 25),
+('Tercer Parcial', 'CUATRIMESTRAL', 50),
+('Calificación final', 'SABATINA', 100);
 
 -- =========================================================
 -- TIPOS DE DOCUMENTO
@@ -1826,11 +1909,11 @@ INSERT INTO carga_academica (
     estatus,
     fecha_inscripcion
 ) VALUES
-(2, 2, 1, 'ORDINARIO', 1, 'APROBADA', '2026-01-05'),
-(3, 3, 1, 'ORDINARIO', 1, 'APROBADA', '2026-01-05'),
-(4, 4, 1, 'ORDINARIO', 1, 'APROBADA', '2026-01-05'),
-(5, 5, 1, 'ORDINARIO', 1, 'APROBADA', '2026-01-05'),
-(6, 6, 1, 'ORDINARIO', 1, 'APROBADA', '2026-01-05'),
+(2, 2, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
+(3, 3, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
+(4, 4, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
+(5, 5, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
+(6, 6, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
 (7, 7, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
 (8, 8, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
 (9, 9, 1, 'ORDINARIO', 1, 'CURSANDO', '2026-05-06'),
@@ -2008,11 +2091,11 @@ INSERT INTO asistencias (
     fecha,
     asistencia
 ) VALUES
-(5, 2, 1, '2026-01-12', TRUE),
-(6, 3, 1, '2026-01-12', TRUE),
-(7, 4, 1, '2026-01-12', TRUE),
-(8, 5, 1, '2026-01-12', FALSE),
-(9, 6, 1, '2026-01-12', TRUE),
+(5, 2, 1, '2026-05-11', TRUE),
+(6, 3, 1, '2026-05-11', TRUE),
+(7, 4, 1, '2026-05-11', TRUE),
+(8, 5, 1, '2026-05-11', FALSE),
+(9, 6, 1, '2026-05-11', TRUE),
 (10, 7, 1, '2026-05-11', TRUE),
 (11, 8, 1, '2026-05-11', TRUE),
 (12, 9, 1, '2026-05-11', TRUE),
